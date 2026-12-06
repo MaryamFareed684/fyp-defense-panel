@@ -1,18 +1,67 @@
 import streamlit as st
 from agents.examiners import EXAMINERS, ask_question
 
-st.set_page_config(page_title="FYP Defense Panel", page_icon="🎓", layout="wide")
+# Fixed plan for Day 3: (examiner, topic). The moderator replaces this on Day 5.
+PLAN = [
+    ("friendly", "problem and motivation"),
+    ("technical", "methodology and architecture"),
+    ("strict", "novelty and research gap"),
+    ("technical", "security and risks"),
+    ("strict", "evaluation and metrics"),
+    ("technical", "scalability and deployment"),
+    ("friendly", "future work and impact"),
+    ("strict", "limitations"),
+]
 
+st.set_page_config(page_title="FYP Defense Panel", page_icon="🎓", layout="wide")
 st.title("🎓 FYP Defense Panel")
 st.caption("Practice your proposal defense with three AI examiners")
 
-# Session state: values that must survive Streamlit re-runs
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "started" not in st.session_state:
-    st.session_state.started = False
 
-# Sidebar: proposal form
+# ---------- State helpers ----------
+def init_state():
+    defaults = {
+        "messages": [],     # what is shown in the chat
+        "history": [],      # structured records used by the agents
+        "started": False,
+        "finished": False,
+        "proposal": "",
+        "max_questions": 6,
+        "q_index": 0,
+        "current": None,    # the question waiting for an answer
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+def reset_session():
+    for key in ["messages", "history", "started", "finished", "proposal",
+                "q_index", "current"]:
+        if key in st.session_state:
+            del st.session_state[key]
+    init_state()
+
+
+def next_question():
+    """Ask the next question from the plan. Returns True on success."""
+    kind, topic = PLAN[st.session_state.q_index]
+    asked = [h["question"] for h in st.session_state.history]
+    try:
+        question = ask_question(kind, st.session_state.proposal, asked, topic)
+    except Exception as e:
+        st.error(f"Could not get the next question: {e}")
+        return False
+    st.session_state.current = {"examiner": kind, "topic": topic, "question": question}
+    st.session_state.messages.append(
+        {"role": "examiner", "examiner": kind, "content": question}
+    )
+    return True
+
+
+init_state()
+
+# ---------- Sidebar ----------
 with st.sidebar:
     st.header("Your proposal")
     title = st.text_input("Project title")
@@ -20,42 +69,75 @@ with st.sidebar:
     stack = st.text_input("Tech stack")
     domain = st.selectbox("Domain", ["AI/ML", "Web", "Security", "IoT", "Mobile", "Other"])
     difficulty = st.select_slider("Difficulty", options=["Easy", "Normal", "Brutal"], value="Normal")
+    num_questions = st.slider("Number of questions", 3, len(PLAN), 6)
     start = st.button("Start defense", type="primary")
+    restart = st.button("New defense")
 
-# Start button: validate, build the proposal text, ask the first question
+if restart:
+    reset_session()
+    st.rerun()
+
+# ---------- Start ----------
 if start:
     if not (title and abstract and stack):
         st.sidebar.error("Please fill in title, abstract and tech stack.")
     else:
+        reset_session()
         st.session_state.proposal = (
             f"Title: {title}\nDomain: {domain}\n"
             f"Abstract: {abstract}\nTech stack: {stack}"
         )
         st.session_state.difficulty = difficulty
-        st.session_state.messages = []
+        st.session_state.max_questions = num_questions
         st.session_state.started = True
         with st.spinner("The panel is preparing the first question..."):
-            first = ask_question("friendly", st.session_state.proposal, [])
-        st.session_state.messages.append(
-            {"role": "examiner", "examiner": "friendly", "content": first}
-        )
+            next_question()
 
-# Draw the whole chat history
-for m in st.session_state.messages:
-    if m["role"] == "examiner":
-        info = EXAMINERS[m["examiner"]]
-        with st.chat_message("assistant", avatar=info["icon"]):
-            st.markdown("**" + info["name"] + "**")
-            st.write(m["content"])
-    else:
-        with st.chat_message("user"):
-            st.write(m["content"])
-
-# Student answer box
+# ---------- Chat display ----------
 if st.session_state.started:
+    done = len(st.session_state.history)
+    total = st.session_state.max_questions
+    st.progress(done / total, text=f"Questions answered: {done} of {total}")
+
+    for m in st.session_state.messages:
+        if m["role"] == "examiner":
+            info = EXAMINERS[m["examiner"]]
+            with st.chat_message("assistant", avatar=info["icon"]):
+                st.markdown("**" + info["name"] + "**")
+                st.write(m["content"])
+        else:
+            with st.chat_message("user"):
+                st.write(m["content"])
+
+# ---------- Answer handling ----------
+if st.session_state.started and not st.session_state.finished:
     answer = st.chat_input("Type your answer...")
     if answer:
-        st.session_state.messages.append({"role": "student", "content": answer})
-        st.rerun()
-else:
+        if len(answer.strip()) < 3:
+            st.warning("Please write a proper answer.")
+        else:
+            with st.chat_message("user"):
+                st.write(answer)
+            current = st.session_state.current
+            st.session_state.messages.append({"role": "student", "content": answer})
+            st.session_state.history.append({**current, "answer": answer})
+            st.session_state.q_index += 1
+            if st.session_state.q_index >= st.session_state.max_questions:
+                st.session_state.finished = True
+            else:
+                with st.spinner("The panel is thinking..."):
+                    next_question()
+            st.rerun()
+
+# ---------- Finished screen ----------
+if st.session_state.finished:
+    st.success("Defense complete! Well done. Detailed scoring arrives in Part 4.")
+    with st.expander("See all questions and your answers"):
+        for i, h in enumerate(st.session_state.history, 1):
+            st.markdown(f'**Q{i} ({EXAMINERS[h["examiner"]]["name"]}, {h["topic"]})**')
+            st.write(h["question"])
+            st.markdown(f'*Your answer:* {h["answer"]}')
+            st.divider()
+
+if not st.session_state.started:
     st.info("Fill in your proposal in the sidebar and click Start defense.")
