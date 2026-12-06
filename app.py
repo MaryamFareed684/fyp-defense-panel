@@ -5,6 +5,20 @@ from agents.moderator import next_step
 from agents.evaluator import evaluate
 from agents.report import compute_stats, build_narrative, to_markdown
 
+SAMPLE = {
+    "title": "Smart Crop Disease Detector",
+    "abstract": ("A mobile app that detects crop diseases from leaf photos using a "
+                 "CNN and suggests treatments to farmers in their local language."),
+    "stack": "Python, TensorFlow, Flutter, Firebase",
+}
+
+
+def load_sample():
+    st.session_state.title_in = SAMPLE["title"]
+    st.session_state.abstract_in = SAMPLE["abstract"]
+    st.session_state.stack_in = SAMPLE["stack"]
+
+
 st.set_page_config(page_title="FYP Defense Panel", page_icon="🎓", layout="wide")
 st.title("🎓 FYP Defense Panel")
 st.caption("Practice your proposal defense with three AI examiners")
@@ -51,7 +65,11 @@ def next_question():
             difficulty=st.session_state.difficulty,
         )
     except Exception as e:
-        st.error(f"Could not get the next question: {e}")
+        st.error(
+            "The panel could not respond. Check your internet connection, "
+            "or wait a minute if you hit the rate limit, then answer again. "
+            f"Details: {e}"
+        )
         return False
     st.session_state.current = {
         "examiner": step["kind"],
@@ -73,15 +91,17 @@ init_state()
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("Your proposal")
-    title = st.text_input("Project title")
-    abstract = st.text_area("Abstract", height=150)
-    stack = st.text_input("Tech stack")
+    st.button("Load sample proposal", on_click=load_sample)
+    title = st.text_input("Project title", key="title_in")
+    abstract = st.text_area("Abstract", height=150, key="abstract_in")
+    stack = st.text_input("Tech stack", key="stack_in")
     domain = st.selectbox("Domain", ["AI/ML", "Web", "Security", "IoT", "Mobile", "Other"])
     difficulty = st.select_slider("Difficulty", options=["Easy", "Normal", "Brutal"], value="Normal")
     num_questions = st.slider("Number of questions", 4, 10, 7)
     practice = st.checkbox("Practice mode (show feedback after each answer)", value=True)
     start = st.button("Start defense", type="primary")
     restart = st.button("New defense")
+    st.caption("AI practice tool. It does not replace feedback from your supervisor.")
 
 if restart:
     reset_session()
@@ -139,7 +159,8 @@ if st.session_state.started:
 if st.session_state.started and not st.session_state.finished:
     answer = st.chat_input("Type your answer...")
     if answer:
-        if len(answer.strip()) < 3:
+        answer = answer.strip()[:1500]
+        if len(answer) < 3:
             st.warning("Please write a proper answer.")
         else:
             with st.chat_message("user"):
