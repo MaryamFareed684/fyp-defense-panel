@@ -1,19 +1,8 @@
 import pandas as pd
 import streamlit as st
 from agents.examiners import EXAMINERS, ask_question
+from agents.moderator import next_step
 from agents.evaluator import evaluate
-
-# Fixed plan: (examiner, topic). The moderator replaces this on Day 5.
-PLAN = [
-    ("friendly", "problem and motivation"),
-    ("technical", "methodology and architecture"),
-    ("strict", "novelty and research gap"),
-    ("technical", "security and risks"),
-    ("strict", "evaluation and metrics"),
-    ("technical", "scalability and deployment"),
-    ("friendly", "future work and impact"),
-    ("strict", "limitations"),
-]
 
 st.set_page_config(page_title="FYP Defense Panel", page_icon="🎓", layout="wide")
 st.title("🎓 FYP Defense Panel")
@@ -28,10 +17,11 @@ def init_state():
         "started": False,
         "finished": False,
         "proposal": "",
-        "max_questions": 6,
+        "max_questions": 7,
         "q_index": 0,
         "current": None,    # the question waiting for an answer
         "practice": True,   # show live feedback after each answer
+        "difficulty": "Normal",
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -40,25 +30,39 @@ def init_state():
 
 def reset_session():
     for key in ["messages", "history", "started", "finished", "proposal",
-                "q_index", "current", "practice"]:
+                "q_index", "current", "practice", "difficulty"]:
         if key in st.session_state:
             del st.session_state[key]
     init_state()
 
 
 def next_question():
-    """Ask the next question from the plan. Returns True on success."""
-    kind, topic = PLAN[st.session_state.q_index]
+    step = next_step(
+        st.session_state.history,
+        st.session_state.difficulty,
+        st.session_state.max_questions,
+    )
     asked = [h["question"] for h in st.session_state.history]
     try:
-        question = ask_question(kind, st.session_state.proposal, asked, topic)
+        question = ask_question(
+            step["kind"], st.session_state.proposal, asked,
+            step["topic"], step["weakness"], step["last_answer"],
+        )
     except Exception as e:
         st.error(f"Could not get the next question: {e}")
         return False
-    st.session_state.current = {"examiner": kind, "topic": topic, "question": question}
-    st.session_state.messages.append(
-        {"role": "examiner", "examiner": kind, "content": question}
-    )
+    st.session_state.current = {
+        "examiner": step["kind"],
+        "topic": step["topic"],
+        "question": question,
+        "is_followup": step["is_followup"],
+    }
+    st.session_state.messages.append({
+        "role": "examiner",
+        "examiner": step["kind"],
+        "content": question,
+        "is_followup": step["is_followup"],
+    })
     return True
 
 
@@ -72,7 +76,7 @@ with st.sidebar:
     stack = st.text_input("Tech stack")
     domain = st.selectbox("Domain", ["AI/ML", "Web", "Security", "IoT", "Mobile", "Other"])
     difficulty = st.select_slider("Difficulty", options=["Easy", "Normal", "Brutal"], value="Normal")
-    num_questions = st.slider("Number of questions", 3, len(PLAN), 6)
+    num_questions = st.slider("Number of questions", 4, 10, 7)
     practice = st.checkbox("Practice mode (show feedback after each answer)", value=True)
     start = st.button("Start defense", type="primary")
     restart = st.button("New defense")
@@ -109,6 +113,8 @@ if st.session_state.started:
             info = EXAMINERS[m["examiner"]]
             with st.chat_message("assistant", avatar=info["icon"]):
                 st.markdown("**" + info["name"] + "**")
+                if m.get("is_followup"):
+                    st.caption("Follow-up on your previous answer")
                 st.write(m["content"])
         elif m["role"] == "feedback":
             s = m["scores"]
@@ -156,6 +162,8 @@ if st.session_state.started and not st.session_state.finished:
 if st.session_state.finished:
     hist = st.session_state.history
     st.success("Defense complete! Here is your performance summary.")
+    followups = sum(1 for h in hist if h.get("is_followup"))
+    st.caption("Follow-up questions asked: " + str(followups))
 
     overall = sum(h["scores"]["overall"] for h in hist) / len(hist)
     st.metric("Average score", f"{overall:.1f} / 10")
@@ -171,6 +179,7 @@ if st.session_state.finished:
             "Q": i,
             "Examiner": EXAMINERS[h["examiner"]]["name"],
             "Topic": h["topic"],
+            "Follow-up": "yes" if h.get("is_followup") else "",
             "Clarity": s["clarity"],
             "Depth": s["technical_depth"],
             "Justification": s["justification"],

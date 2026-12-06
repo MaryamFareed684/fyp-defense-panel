@@ -48,14 +48,25 @@ EXAMINERS = {
 }
 
 
-def ask_question(kind, proposal, history, topic=None):
+def ask_question(kind, proposal, history, topic=None, weakness=None, last_answer=None):
     examiner = EXAMINERS[kind]
     previous = "\n".join(f"- {q}" for q in history) if history else "None"
-    topic_line = f"Focus topic for this question: {topic}\n\n" if topic else ""
+
+    focus = ""
+    if topic:
+        focus += f"Focus topic for this question: {topic}\n\n"
+    if last_answer:
+        focus += (
+            "This is a FOLLOW-UP. The student just gave this answer: "
+            f"{last_answer}\n"
+            f"Its main weakness: {weakness}\n"
+            "Ask one sharper question that probes this weakness directly.\n\n"
+        )
+
     user_message = (
         f"Student proposal:\n{proposal}\n\n"
         f"Questions already asked:\n{previous}\n\n"
-        f"{topic_line}"
+        f"{focus}"
         "Ask your next question."
     )
     return chat(examiner["prompt"], user_message, temperature=examiner["temperature"])
