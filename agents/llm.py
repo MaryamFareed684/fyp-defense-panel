@@ -1,6 +1,7 @@
 import os
 from groq import Groq
 from dotenv import load_dotenv
+import json
 
 load_dotenv()
 
@@ -22,3 +23,15 @@ def chat(system_prompt, user_message, temperature=0.7):
         ],
     )
     return response.choices[0].message.content.strip()
+
+def chat_json(system_prompt, user_message, temperature=0.2):
+    response = client.chat.completions.create(
+        model=MODEL,
+        temperature=temperature,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+    )
+    return json.loads(response.choices[0].message.content)

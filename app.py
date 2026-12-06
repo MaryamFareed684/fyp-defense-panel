@@ -1,7 +1,9 @@
+import pandas as pd
 import streamlit as st
 from agents.examiners import EXAMINERS, ask_question
+from agents.evaluator import evaluate
 
-# Fixed plan for Day 3: (examiner, topic). The moderator replaces this on Day 5.
+# Fixed plan: (examiner, topic). The moderator replaces this on Day 5.
 PLAN = [
     ("friendly", "problem and motivation"),
     ("technical", "methodology and architecture"),
@@ -29,6 +31,7 @@ def init_state():
         "max_questions": 6,
         "q_index": 0,
         "current": None,    # the question waiting for an answer
+        "practice": True,   # show live feedback after each answer
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -37,7 +40,7 @@ def init_state():
 
 def reset_session():
     for key in ["messages", "history", "started", "finished", "proposal",
-                "q_index", "current"]:
+                "q_index", "current", "practice"]:
         if key in st.session_state:
             del st.session_state[key]
     init_state()
@@ -70,6 +73,7 @@ with st.sidebar:
     domain = st.selectbox("Domain", ["AI/ML", "Web", "Security", "IoT", "Mobile", "Other"])
     difficulty = st.select_slider("Difficulty", options=["Easy", "Normal", "Brutal"], value="Normal")
     num_questions = st.slider("Number of questions", 3, len(PLAN), 6)
+    practice = st.checkbox("Practice mode (show feedback after each answer)", value=True)
     start = st.button("Start defense", type="primary")
     restart = st.button("New defense")
 
@@ -89,6 +93,7 @@ if start:
         )
         st.session_state.difficulty = difficulty
         st.session_state.max_questions = num_questions
+        st.session_state.practice = practice
         st.session_state.started = True
         with st.spinner("The panel is preparing the first question..."):
             next_question()
@@ -105,6 +110,18 @@ if st.session_state.started:
             with st.chat_message("assistant", avatar=info["icon"]):
                 st.markdown("**" + info["name"] + "**")
                 st.write(m["content"])
+        elif m["role"] == "feedback":
+            s = m["scores"]
+            with st.chat_message("assistant", avatar="📊"):
+                st.caption(
+                    "Clarity " + str(s["clarity"])
+                    + " | Depth " + str(s["technical_depth"])
+                    + " | Justification " + str(s["justification"])
+                    + " | Confidence " + str(s["confidence"])
+                    + " | Overall " + str(s["overall"]) + "/10"
+                )
+                if s["weakness"]:
+                    st.caption("Weak point: " + s["weakness"])
         else:
             with st.chat_message("user"):
                 st.write(m["content"])
@@ -119,8 +136,14 @@ if st.session_state.started and not st.session_state.finished:
             with st.chat_message("user"):
                 st.write(answer)
             current = st.session_state.current
+            with st.spinner("Evaluating your answer..."):
+                scores = evaluate(st.session_state.proposal, current["question"], answer)
             st.session_state.messages.append({"role": "student", "content": answer})
-            st.session_state.history.append({**current, "answer": answer})
+            if st.session_state.practice:
+                st.session_state.messages.append({"role": "feedback", "scores": scores})
+            st.session_state.history.append(
+                {**current, "answer": answer, "scores": scores}
+            )
             st.session_state.q_index += 1
             if st.session_state.q_index >= st.session_state.max_questions:
                 st.session_state.finished = True
@@ -131,12 +154,37 @@ if st.session_state.started and not st.session_state.finished:
 
 # ---------- Finished screen ----------
 if st.session_state.finished:
-    st.success("Defense complete! Well done. Detailed scoring arrives in Part 4.")
-    with st.expander("See all questions and your answers"):
-        for i, h in enumerate(st.session_state.history, 1):
-            st.markdown(f'**Q{i} ({EXAMINERS[h["examiner"]]["name"]}, {h["topic"]})**')
-            st.write(h["question"])
-            st.markdown(f'*Your answer:* {h["answer"]}')
+    hist = st.session_state.history
+    st.success("Defense complete! Here is your performance summary.")
+
+    overall = sum(h["scores"]["overall"] for h in hist) / len(hist)
+    st.metric("Average score", f"{overall:.1f} / 10")
+
+    criteria = ["clarity", "technical_depth", "justification", "confidence"]
+    avg_by = {c: round(sum(h["scores"][c] for h in hist) / len(hist), 1) for c in criteria}
+    st.bar_chart(pd.Series(avg_by))
+
+    rows = []
+    for i, h in enumerate(hist, 1):
+        s = h["scores"]
+        rows.append({
+            "Q": i,
+            "Examiner": EXAMINERS[h["examiner"]]["name"],
+            "Topic": h["topic"],
+            "Clarity": s["clarity"],
+            "Depth": s["technical_depth"],
+            "Justification": s["justification"],
+            "Confidence": s["confidence"],
+            "Overall": s["overall"],
+        })
+    st.dataframe(rows, use_container_width=True)
+
+    with st.expander("Questions, answers and weak points"):
+        for i, h in enumerate(hist, 1):
+            st.markdown("**Q" + str(i) + ": " + h["question"] + "**")
+            st.markdown("*Your answer:* " + h["answer"])
+            if h["scores"]["weakness"]:
+                st.markdown("*Weak point:* " + h["scores"]["weakness"])
             st.divider()
 
 if not st.session_state.started:
