@@ -5,6 +5,22 @@ RULES = (
     "Do not repeat any earlier question. Keep it under 40 words."
 )
 
+DIFFICULTY_STYLE = {
+    "Easy": (
+        "Difficulty: EASY. Be gentle and encouraging. Ask simple, direct "
+        "questions. You may include a small hint inside the question."
+    ),
+    "Normal": (
+        "Difficulty: NORMAL. Ask realistic questions, like a typical "
+        "university panel would."
+    ),
+    "Brutal": (
+        "Difficulty: BRUTAL. Be demanding. Challenge assumptions, ask about "
+        "edge cases, failure modes and what happens if a claim is wrong. "
+        "Never give hints."
+    ),
+}
+
 EXAMINERS = {
     "strict": {
         "name": "Dr. Strict",
@@ -48,8 +64,11 @@ EXAMINERS = {
 }
 
 
-def ask_question(kind, proposal, history, topic=None, weakness=None, last_answer=None):
+def ask_question(kind, proposal, history, topic=None, weakness=None,
+                 last_answer=None, difficulty="Normal"):
     examiner = EXAMINERS[kind]
+    style = DIFFICULTY_STYLE.get(difficulty, DIFFICULTY_STYLE["Normal"])
+    system_prompt = examiner["prompt"] + " " + style
     previous = "\n".join(f"- {q}" for q in history) if history else "None"
 
     focus = ""
@@ -69,4 +88,4 @@ def ask_question(kind, proposal, history, topic=None, weakness=None, last_answer
         f"{focus}"
         "Ask your next question."
     )
-    return chat(examiner["prompt"], user_message, temperature=examiner["temperature"])
+    return chat(system_prompt, user_message, temperature=examiner["temperature"])

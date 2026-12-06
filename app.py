@@ -3,6 +3,7 @@ import streamlit as st
 from agents.examiners import EXAMINERS, ask_question
 from agents.moderator import next_step
 from agents.evaluator import evaluate
+from agents.report import compute_stats, build_narrative, to_markdown
 
 st.set_page_config(page_title="FYP Defense Panel", page_icon="🎓", layout="wide")
 st.title("🎓 FYP Defense Panel")
@@ -30,7 +31,7 @@ def init_state():
 
 def reset_session():
     for key in ["messages", "history", "started", "finished", "proposal",
-                "q_index", "current", "practice", "difficulty"]:
+                "q_index", "current", "practice", "difficulty", "report", "title"]:
         if key in st.session_state:
             del st.session_state[key]
     init_state()
@@ -47,6 +48,7 @@ def next_question():
         question = ask_question(
             step["kind"], st.session_state.proposal, asked,
             step["topic"], step["weakness"], step["last_answer"],
+            difficulty=st.session_state.difficulty,
         )
     except Exception as e:
         st.error(f"Could not get the next question: {e}")
@@ -95,6 +97,7 @@ if start:
             f"Title: {title}\nDomain: {domain}\n"
             f"Abstract: {abstract}\nTech stack: {stack}"
         )
+        st.session_state.title = title
         st.session_state.difficulty = difficulty
         st.session_state.max_questions = num_questions
         st.session_state.practice = practice
@@ -158,43 +161,78 @@ if st.session_state.started and not st.session_state.finished:
                     next_question()
             st.rerun()
 
-# ---------- Finished screen ----------
+# ---------- Finished screen: the report ----------
 if st.session_state.finished:
     hist = st.session_state.history
-    st.success("Defense complete! Here is your performance summary.")
-    followups = sum(1 for h in hist if h.get("is_followup"))
-    st.caption("Follow-up questions asked: " + str(followups))
 
-    overall = sum(h["scores"]["overall"] for h in hist) / len(hist)
-    st.metric("Average score", f"{overall:.1f} / 10")
+    # Build the report only once (it calls the LLM)
+    if "report" not in st.session_state:
+        with st.spinner("The panel is writing your report..."):
+            stats = compute_stats(hist)
+            narrative = build_narrative(st.session_state.proposal, hist, stats)
+            st.session_state.report = {"stats": stats, "narrative": narrative}
 
-    criteria = ["clarity", "technical_depth", "justification", "confidence"]
-    avg_by = {c: round(sum(h["scores"][c] for h in hist) / len(hist), 1) for c in criteria}
-    st.bar_chart(pd.Series(avg_by))
+    stats = st.session_state.report["stats"]
+    narrative = st.session_state.report["narrative"]
 
-    rows = []
-    for i, h in enumerate(hist, 1):
-        s = h["scores"]
-        rows.append({
-            "Q": i,
-            "Examiner": EXAMINERS[h["examiner"]]["name"],
-            "Topic": h["topic"],
-            "Follow-up": "yes" if h.get("is_followup") else "",
-            "Clarity": s["clarity"],
-            "Depth": s["technical_depth"],
-            "Justification": s["justification"],
-            "Confidence": s["confidence"],
-            "Overall": s["overall"],
-        })
-    st.dataframe(rows, use_container_width=True)
+    st.header("Your defense report")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Readiness", str(stats["readiness"]) + " / 100")
+    c2.metric("Level", stats["band"])
+    c3.metric("Follow-ups asked", stats["followups"])
+    st.info(stats["advice"])
 
-    with st.expander("Questions, answers and weak points"):
+    left, right = st.columns(2)
+    with left:
+        st.subheader("By criterion")
+        st.bar_chart(pd.Series(stats["by_criterion"]))
+    with right:
+        st.subheader("By topic")
+        st.bar_chart(pd.Series(stats["by_topic"]))
+
+    st.subheader("Feedback from the panel")
+    for kind, text in narrative["examiner_feedback"].items():
+        st.markdown("**" + EXAMINERS[kind]["name"] + ":** " + text)
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        st.subheader("Strengths")
+        for s in narrative["strengths"]:
+            st.markdown("- " + s)
+    with col_b:
+        st.subheader("Weak areas")
+        for w in narrative["weak_areas"]:
+            st.markdown("- " + w)
+
+    st.subheader("Questions to prepare")
+    for item in narrative["prepare"]:
+        with st.expander(item["question"]):
+            st.write(item["tip"])
+
+    with st.expander("Full score table"):
+        rows = []
         for i, h in enumerate(hist, 1):
-            st.markdown("**Q" + str(i) + ": " + h["question"] + "**")
-            st.markdown("*Your answer:* " + h["answer"])
-            if h["scores"]["weakness"]:
-                st.markdown("*Weak point:* " + h["scores"]["weakness"])
-            st.divider()
+            s = h["scores"]
+            rows.append({
+                "Q": i,
+                "Examiner": EXAMINERS[h["examiner"]]["name"],
+                "Topic": h["topic"],
+                "Follow-up": "yes" if h.get("is_followup") else "",
+                "Clarity": s["clarity"],
+                "Depth": s["technical_depth"],
+                "Justification": s["justification"],
+                "Confidence": s["confidence"],
+                "Overall": s["overall"],
+            })
+        st.dataframe(rows, use_container_width=True)
+
+    report_md = to_markdown(st.session_state.get("title", "Untitled"), stats, narrative)
+    st.download_button(
+        "Download report (Markdown)",
+        data=report_md,
+        file_name="fyp_defense_report.md",
+        mime="text/markdown",
+    )
 
 if not st.session_state.started:
     st.info("Fill in your proposal in the sidebar and click Start defense.")
