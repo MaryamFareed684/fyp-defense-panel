@@ -10,7 +10,7 @@ proposal = f"Title: {title}\nAbstract: {abstract}\nTech stack: {stack}"
 history = []
 
 for i in range(3):
-    question = ask_question(proposal, history)
+    question = ask_question("strict", proposal, history)
     print(f"\nExaminer: {question}")
     answer = input("\nYour answer: ")
     history.append(question)
