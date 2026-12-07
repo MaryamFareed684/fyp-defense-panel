@@ -2,7 +2,7 @@
 
 Practice your FYP defense with three AI examiners before facing the real panel.
 
-**Live demo:** <your Streamlit link>
+
 
 <!-- Add 3-4 screenshots or a short GIF here -->
 
